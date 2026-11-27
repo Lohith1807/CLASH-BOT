@@ -168,34 +168,71 @@ async function dispatchWarEmbed(client, coc, emojiUtils, clanTag, roleData, clan
         const ping = roleData.roleId ? `<@&${roleData.roleId}>` : "";
         await channel.send({ content: ping, embeds: [embed] }).catch(() => null);
 
-        // Send warcopy & pinmessage to clan lead chat ONLY for FWA clans
+        // Send warcopy & pinmessage announcement embed + Copy buttons to clan lead chat ONLY for FWA clans
         const isFwaClan = (roleData.clanType || "fwa").toLowerCase() === "fwa";
         const leadChannelId = roleData.leadChannelId && roleData.leadChannelId.trim() !== "" ? roleData.leadChannelId.trim() : null;
         if (isFwaClan && leadChannelId && typeof dataManager.getClanWarCopyAndPin === "function") {
             const decisionKey = matchType === "Blacklisted Match"
                 ? "bl"
                 : (matchType === "Mismatch" ? "mis" : (isWin ? "win" : "lose"));
-            const decisionLabel = decisionKey === "win" ? "WIN" : (decisionKey === "lose" ? "LOSE" : (decisionKey === "mis" ? "MISMATCH" : "BLACKLISTED"));
+
+            const metaMap = {
+                win: { dot: "🟢", title: "Win War — Announcement", color: 0x2ECC71 },
+                lose: { dot: "🔴", title: "Lose War — Announcement", color: 0xE74C3C },
+                mis: { dot: "🟠", title: "Mismatch War — Announcement", color: 0xE67E22 },
+                bl: { dot: "🟣", title: "Blacklisted War — Announcement", color: 0x9B59B6 }
+            };
+            const meta = metaMap[decisionKey] || metaMap.lose;
             const { warCopy, warCopies, pinMessage, pinMessages } = await dataManager.getClanWarCopyAndPin(clanTag, decisionKey, opponentName);
 
-            const leadChannel = await client.channels.fetch(leadChannelId).catch(() => null);
-            if (leadChannel && leadChannel.isTextBased()) {
-                const mailsToSend = Array.isArray(warCopies) && warCopies.length > 0 ? warCopies : (warCopy ? [warCopy] : []);
-                for (let i = 0; i < mailsToSend.length; i++) {
-                    const label = mailsToSend.length > 1
-                        ? `📋 **War Copy ${i + 1} (${decisionLabel}) — vs ${opponentName}**`
-                        : `📋 **War Copy (${decisionLabel}) — vs ${opponentName}**`;
-                    await leadChannel.send(label).catch(() => null);
-                    await leadChannel.send(`\`\`\`\n${mailsToSend[i]}\n\`\`\``).catch(() => null);
-                }
+            const mailsToSend = Array.isArray(warCopies) && warCopies.length > 0 ? warCopies : (warCopy ? [warCopy] : []);
+            const pinsToSend = Array.isArray(pinMessages) && pinMessages.length > 0 ? pinMessages : (pinMessage ? [pinMessage] : []);
 
-                const pinsToSend = Array.isArray(pinMessages) && pinMessages.length > 0 ? pinMessages : (pinMessage ? [pinMessage] : []);
-                for (let i = 0; i < pinsToSend.length; i++) {
-                    const label = pinsToSend.length > 1
-                        ? `📌 **Pin Message ${i + 1} (${decisionLabel}) — vs ${opponentName}**`
-                        : `📌 **Pin Message (${decisionLabel}) — vs ${opponentName}**`;
-                    await leadChannel.send(label).catch(() => null);
-                    await leadChannel.send(`\`\`\`\n${pinsToSend[i]}\n\`\`\``).catch(() => null);
+            if (mailsToSend.length > 0 || pinsToSend.length > 0) {
+                const leadChannel = await client.channels.fetch(leadChannelId).catch(() => null);
+                if (leadChannel && leadChannel.isTextBased()) {
+                    const cleanTag = clanTag.replace("#", "").toUpperCase();
+                    const blocks = [];
+                    for (const m of mailsToSend) {
+                        blocks.push(`\`\`\`\n${m}\n\`\`\``);
+                    }
+                    for (const p of pinsToSend) {
+                        blocks.push(`\`\`\`\n${p}\n\`\`\``);
+                    }
+
+                    const copyEmbed = new EmbedBuilder()
+                        .setColor(meta.color)
+                        .setDescription(blocks.join("\n"))
+                        .setFooter({ text: `Opponent: ${opponentName}` });
+
+                    const buttons = [];
+                    for (let i = 0; i < mailsToSend.length; i++) {
+                        buttons.push(
+                            new ButtonBuilder()
+                                .setCustomId(`warcopy_mail_${i}_${cleanTag}_${decisionKey}`)
+                                .setLabel(mailsToSend.length > 1 ? `Copy Mail ${i + 1}` : "Copy Mail")
+                                .setStyle(ButtonStyle.Success)
+                        );
+                    }
+                    for (let i = 0; i < pinsToSend.length; i++) {
+                        buttons.push(
+                            new ButtonBuilder()
+                                .setCustomId(`warcopy_pin_${i}_${cleanTag}_${decisionKey}`)
+                                .setLabel(pinsToSend.length > 1 ? `Copy Pin ${i + 1}` : "Copy Pin")
+                                .setStyle(ButtonStyle.Success)
+                        );
+                    }
+
+                    const components = [];
+                    for (let i = 0; i < buttons.length; i += 5) {
+                        components.push(new ActionRowBuilder().addComponents(buttons.slice(i, i + 5)));
+                    }
+
+                    await leadChannel.send({
+                        content: `${meta.dot} ***${meta.title}*** (${clanData.name} vs ${opponentName})`,
+                        embeds: [copyEmbed],
+                        components
+                    }).catch(() => null);
                 }
             }
         }

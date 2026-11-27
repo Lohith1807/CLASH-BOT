@@ -869,6 +869,46 @@ async function handleInteraction(interaction, context) {
             return;
         }
 
+        if (id.startsWith("warcopy_")) {
+            try {
+                const parts = id.split("_");
+                // warcopy_<mail|pin>_<index>_<cleanTag>_<decisionKey>
+                const kind = parts[1];
+                const idx = parseInt(parts[2], 10) || 0;
+                const cleanTag = (parts[3] || "").toUpperCase();
+                const decisionKey = (parts[4] || "lose").toLowerCase();
+                const clanTag = `#${cleanTag}`;
+
+                const footerText = interaction.message?.embeds?.[0]?.footer?.text || "";
+                const oppMatch = footerText.match(/^Opponent:\s*(.+)$/i);
+                const opponentName = oppMatch ? oppMatch[1].trim() : "Opponent";
+
+                const { warCopies, pinMessages } = await dataManager.getClanWarCopyAndPin(clanTag, decisionKey, opponentName);
+                const textToCopy = kind === "mail"
+                    ? (warCopies?.[idx] || "")
+                    : (pinMessages?.[idx] || "");
+
+                if (!textToCopy) {
+                    return interaction.reply({
+                        content: "❌ Template not found in database for this clan.",
+                        flags: [MessageFlags.Ephemeral]
+                    }).catch(() => {});
+                }
+
+                // Reply with raw plain text so mobile & desktop users can one-tap Copy Text
+                return interaction.reply({
+                    content: textToCopy,
+                    flags: [MessageFlags.Ephemeral]
+                }).catch(() => {});
+            } catch (err) {
+                console.error("Error handling warcopy button:", err);
+                return interaction.reply({
+                    content: "❌ Failed to load copyable text.",
+                    flags: [MessageFlags.Ephemeral]
+                }).catch(() => {});
+            }
+        }
+
         if (id.startsWith("ww_submit_update_")) {
             if (interaction.replied || interaction.deferred) return;
             const cleanTag = id.replace("ww_submit_update_", "").toUpperCase();
