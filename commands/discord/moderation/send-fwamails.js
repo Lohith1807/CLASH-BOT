@@ -233,6 +233,41 @@ async function dispatchWarEmbed(client, coc, emojiUtils, clanTag, roleData, clan
                         embeds: [copyEmbed],
                         components
                     }).catch(() => null);
+
+                    // Separately send !match Reps embed & copy buttons
+                    const ourTagFormatted = `#${cleanTag}`;
+                    const cleanOppTag = opponentTag && opponentTag !== "N/A"
+                        ? opponentTag.replace("#", "").toUpperCase()
+                        : "";
+                    const oppTagFormatted = cleanOppTag ? `#${cleanOppTag}` : "#Opponentclantag";
+                    const singleRepCmd = `!match ${oppTagFormatted}`;
+                    const dualRepCmd = `!match ${ourTagFormatted} ${oppTagFormatted}`;
+
+                    const repEmbed = new EmbedBuilder()
+                        .setColor(meta.color)
+                        .setDescription(
+                            `For Single REPS :\n` +
+                            `\`\`${singleRepCmd}\`\`\n` +
+                            `For Dual Reps :\n` +
+                            `\`\`${dualRepCmd}\`\``
+                        );
+
+                    const repRow = new ActionRowBuilder().addComponents(
+                        new ButtonBuilder()
+                            .setCustomId(`matchcmd_single_${cleanTag}_${cleanOppTag || "NONE"}`)
+                            .setLabel("Copy Single Rep")
+                            .setStyle(ButtonStyle.Success),
+                        new ButtonBuilder()
+                            .setCustomId(`matchcmd_dual_${cleanTag}_${cleanOppTag || "NONE"}`)
+                            .setLabel("Copy Dual Rep")
+                            .setStyle(ButtonStyle.Success)
+                    );
+
+                    await leadChannel.send({
+                        content: `**For Creating War Chatroom in Band:**`,
+                        embeds: [repEmbed],
+                        components: [repRow]
+                    }).catch(() => null);
                 }
             }
         }
@@ -551,8 +586,8 @@ module.exports = {
                 }
                 const clanTag = tagMatch[1];
 
-                if (!fs.existsSync(CLAN_ROLES_PATH)) return interaction.reply({ content: "❌ Clan roles not found.", flags: MessageFlags.Ephemeral });
-                const clanRoles = JSON.parse(fs.readFileSync(CLAN_ROLES_PATH, "utf-8"));
+                const dataManager = require("../../../utils/dataManager.js");
+                const clanRoles = dataManager.getClanRoles();
                 const roleData = clanRoles[clanTag];
                 if (!roleData) return interaction.reply({ content: "❌ Clan roles not configured for this clan.", flags: MessageFlags.Ephemeral });
 
@@ -603,7 +638,12 @@ module.exports = {
                 }).catch(()=>{});
             } catch (err) {
                 console.error("Global manwar error:", err);
-                interaction.editReply({ content: "❌ An error occurred processing the result.", components: [] }).catch(()=>{});
+                const errPayload = { content: `❌ An error occurred processing the result: ${err.message}`, components: [] };
+                if (interaction.deferred || interaction.replied) {
+                    interaction.editReply(errPayload).catch(() => {});
+                } else {
+                    interaction.reply({ content: errPayload.content, flags: [MessageFlags.Ephemeral] }).catch(() => {});
+                }
             }
         });
     },

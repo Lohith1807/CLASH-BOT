@@ -12,6 +12,12 @@ mongoose.connection.on('connected', () => {
 mongoose.connection.on('reconnected', () => {
     isConnected = true;
     console.log("🔄 Reconnected to MongoDB");
+    try {
+        const dataManager = require('./dataManager.js');
+        if (typeof dataManager.initUserDataFromMongo === 'function') dataManager.initUserDataFromMongo().catch(() => {});
+        if (typeof dataManager.initClanDetailsFromMongo === 'function') dataManager.initClanDetailsFromMongo().catch(() => {});
+        if (typeof dataManager.initThRolesFromMongo === 'function') dataManager.initThRolesFromMongo().catch(() => {});
+    } catch (_) {}
 });
 mongoose.connection.on('disconnected', () => {
     isConnected = false;

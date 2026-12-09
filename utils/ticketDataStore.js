@@ -105,15 +105,15 @@ function resolveCategory(channelName) {
  */
 function createTicket(category, userId, channelId, ticketOwnerName = null, appliedTag = null, appliedName = null, playerTh = null) {
     const store = loadStore();
+    const resolvedCategory = store[category] ? category : resolveCategory(category);
 
-    if (!store[category]) {
-        console.error(`[TicketDataStore] Unknown category "${category}". Skipping.`);
+    if (!resolvedCategory || !store[resolvedCategory]) {
         return null;
     }
 
     const ticketId = `TICKET-${store._nextId++}`;
 
-    store[category][ticketId] = {
+    store[resolvedCategory][ticketId] = {
         ticketId,
         userId,
         ticketOwnerName: ticketOwnerName || null,

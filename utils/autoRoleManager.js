@@ -73,10 +73,15 @@ async function startAutoRoleManager(client, config, coc, dataManager) {
     }, 2 * 60 * 1000);
 }
 
+let isAutoRoleCheckRunning = false;
+
 // ─────────────────────────────────────────────
 //  Main scheduled check
 // ─────────────────────────────────────────────
 async function checkAutoRoles(client, config, coc, dataManager) {
+    if (isAutoRoleCheckRunning) return;
+    isAutoRoleCheckRunning = true;
+    try {
     const LOG_CHANNEL_ID = config.AUTOROLE_LOG_CHANNEL_ID || process.env.AUTOROLE_LOG_CHANNEL_ID;
     if (!LOG_CHANNEL_ID) return;
 
@@ -124,6 +129,9 @@ async function checkAutoRoles(client, config, coc, dataManager) {
     }
 
     saveLeaverTimestamps(leaverTimestamps);
+    } finally {
+        isAutoRoleCheckRunning = false;
+    }
 }
 
 // ─────────────────────────────────────────────
@@ -221,6 +229,7 @@ async function processUser({
                 : (clanToPlayers[clanTag] || []);
             
             leaverTimestamps[key] = "notified";
+            saveLeaverTimestamps(leaverTimestamps);
             
             const info = monitoredClans[clanTag];
             const leadChannelId = info.leadChannelId;

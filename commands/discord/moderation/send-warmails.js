@@ -165,8 +165,8 @@ async function startAutoMonitoring(client, config, emojiUtils) {
 
     setInterval(async () => {
         try {
-            if (!fs.existsSync(CLAN_ROLES_PATH)) return;
-            const clanRoles = JSON.parse(fs.readFileSync(CLAN_ROLES_PATH, "utf-8"));
+            const dataManager = require("../../../utils/dataManager.js");
+            const clanRoles = dataManager.getClanRoles();
             let warState = fs.existsSync(STATE_PATH) ? JSON.parse(fs.readFileSync(STATE_PATH, "utf-8")) : {};
 
             for (const [tag, roleData] of Object.entries(clanRoles)) {

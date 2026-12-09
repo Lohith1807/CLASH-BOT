@@ -154,7 +154,7 @@ async function sendSyncMessage(context, message = null) {
     const { client, config, emoji: emojiUtils, EmbedBuilder } = context;
     const { ChannelType , MessageFlags } = require("discord.js");
     const SYNC_CHANNEL_ID = config.SYNC_CHANNEL_ID;
-    const CUSTOM_ROLE_ID = "1407320183760224347";
+    const CUSTOM_ROLE_ID = "1407000106703524064";
     const LOG_CHANNEL_ID = config.LOG_CHANNEL_ID;
 
     const tickId = emojiUtils.emojis.gtick;
@@ -267,7 +267,7 @@ async function sendSyncMessage(context, message = null) {
 
 async function removeRoleFromAll(context) {
     const { client, config } = context;
-    const CUSTOM_ROLE_ID = "1407320183760224347";
+    const CUSTOM_ROLE_ID = "1407000106703524064";
     const SYNC_CHANNEL_ID = config.SYNC_CHANNEL_ID;
 
     const guild = client.guilds.cache.first();
@@ -682,7 +682,7 @@ module.exports = {
         if (!state.starters) state.starters = [];
 
         const member = interaction.member;
-        const CUSTOM_ROLE_ID = "1407320183760224347";
+        const CUSTOM_ROLE_ID = "1407000106703524064";
         let clanRoles = {};
         try { clanRoles = dataManager.getClanRoles(); } catch (e) { }
 
@@ -1127,8 +1127,9 @@ module.exports = {
                             }).catch(() => null);
 
                             if (thread) {
+                                const FWA_LEADERS_ROLE_ID = "1394230094675050616";
                                 await thread.members.add(interaction.user.id).catch(() => { });
-                                await thread.send(`Hey <@${interaction.user.id}>, <@&${CUSTOM_ROLE_ID}> will assist you here.`);
+                                await thread.send(`Hey <@${interaction.user.id}>, <@&${CUSTOM_ROLE_ID}> <@&${FWA_LEADERS_ROLE_ID}> will assist you here.`);
                             }
                         }
                     }

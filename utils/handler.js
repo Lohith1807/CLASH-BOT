@@ -241,7 +241,7 @@ async function handleInteraction(interaction, context) {
                 }
 
             } catch (error) {
-                if (error.code === 10062 || error.code === 40060) return; // Ignore Unknown Interaction / Already Acknowledged
+                if (error.code === 10062 || error.code === 40060 || error.status >= 500) return;
                 console.error("Clans dashboard button error:", error);
                 try { await interaction.editReply({ content: "❌ Error processing request." }); } catch (e) {}
             }
@@ -867,6 +867,25 @@ async function handleInteraction(interaction, context) {
                 try { await interaction.followUp({ content: "❌ Error refreshing compo data.", flags: [MessageFlags.Ephemeral] }); } catch(e) {}
             }
             return;
+        }
+
+        if (id.startsWith("matchcmd_")) {
+            const parts = id.split("_");
+            // matchcmd_<single|dual>_<cleanOurTag>_<cleanOppTag>
+            const mode = parts[1];
+            const cleanOurTag = (parts[2] || "").toUpperCase();
+            const cleanOppTag = (parts[3] || "").toUpperCase();
+            const ourTag = `#${cleanOurTag}`;
+            const oppTag = cleanOppTag && cleanOppTag !== "NONE" ? `#${cleanOppTag}` : "#Opponentclantag";
+
+            const cmdText = mode === "dual"
+                ? `!match ${ourTag} ${oppTag}`
+                : `!match ${oppTag}`;
+
+            return interaction.reply({
+                content: cmdText,
+                flags: [MessageFlags.Ephemeral]
+            }).catch(() => {});
         }
 
         if (id.startsWith("warcopy_")) {

@@ -78,7 +78,9 @@ function startUserDataWatch() {
             if (userDataChangeStream === stream) userDataChangeStream = null;
             stream.close().catch(() => {});
             const t = setTimeout(() => {
-                initUserDataFromMongo().catch(() => {});
+                if (require("mongoose").connection.readyState === 1) {
+                    initUserDataFromMongo().catch(() => {});
+                }
             }, 5000);
             if (t.unref) t.unref();
         });
@@ -167,7 +169,9 @@ function startThRolesWatch() {
             if (thRolesChangeStream === stream) thRolesChangeStream = null;
             stream.close().catch(() => {});
             const t = setTimeout(() => {
-                initThRolesFromMongo().catch(() => {});
+                if (require("mongoose").connection.readyState === 1) {
+                    initThRolesFromMongo().catch(() => {});
+                }
             }, 5000);
             if (t.unref) t.unref();
         });
@@ -310,7 +314,9 @@ function startClanDetailsWatch() {
             if (clanDetailsChangeStream === stream) clanDetailsChangeStream = null;
             stream.close().catch(() => {});
             const t = setTimeout(() => {
-                initClanDetailsFromMongo().catch(() => {});
+                if (require("mongoose").connection.readyState === 1) {
+                    initClanDetailsFromMongo().catch(() => {});
+                }
             }, 5000);
             if (t.unref) t.unref();
         });
