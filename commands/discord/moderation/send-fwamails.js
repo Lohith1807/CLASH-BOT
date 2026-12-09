@@ -22,6 +22,147 @@ async function fwaFetch(originalUrl, logger = null) {
     return data;
 }
 
+const FWA_TAG_ORDER = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+/**
+ * Compare two CoC clan tags character-by-character using FWA's 0-9A-Z order.
+ * Returns > 0 if tagA is higher, < 0 if tagA is lower, 0 if equal.
+ */
+function compareClanTags(tagA, tagB) {
+    const a = String(tagA || "").replace("#", "").trim().toUpperCase();
+    const b = String(tagB || "").replace("#", "").trim().toUpperCase();
+    const len = Math.min(a.length, b.length);
+    for (let i = 0; i < len; i++) {
+        if (a[i] !== b[i]) {
+            const idxA = FWA_TAG_ORDER.indexOf(a[i]);
+            const idxB = FWA_TAG_ORDER.indexOf(b[i]);
+            if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+            return a[i] < b[i] ? -1 : 1;
+        }
+    }
+    return a.length - b.length;
+}
+
+/**
+ * Determine FWA war outcome (win/lose) from point balances and High/Low Sync tie-breaker.
+ * Rule 1: Highest point balance wins (supports negative points, e.g. -3 > -7, zero-win = -100).
+ * Rule 2: If points are equal, compare tags char-by-char:
+ *   - LOW WAR (even sync): lower tag wins
+ *   - HIGH WAR (odd sync): higher tag wins
+ */
+function determineFwaWarOutcome({ ourClanTag, oppClanTag, ourPoints, oppPoints, prediction = "", syncNumber = "" }) {
+    if (!Number.isFinite(ourPoints) || !Number.isFinite(oppPoints)) {
+        return { isWin: false, decidedBy: "unknown", isHighWar: null, tieBreakerNote: "" };
+    }
+
+    if (ourPoints > oppPoints) {
+        return { isWin: true, decidedBy: "points", isHighWar: null, tieBreakerNote: "" };
+    }
+    if (ourPoints < oppPoints) {
+        return { isWin: false, decidedBy: "points", isHighWar: null, tieBreakerNote: "" };
+    }
+
+    // Equal points -> High/Low Sync tie-breaker
+    let isHighWar = false;
+    const predLower = String(prediction || "").toLowerCase();
+    if (predLower.includes("high sync") || predLower.includes("high lotto") || predLower.includes("high tag") || predLower.includes("high war")) {
+        isHighWar = true;
+    } else if (predLower.includes("low sync") || predLower.includes("low lotto") || predLower.includes("low tag") || predLower.includes("low war")) {
+        isHighWar = false;
+    } else {
+        const syncMatch = String(syncNumber || "").match(/\d+/);
+        if (syncMatch) {
+            const syncInt = parseInt(syncMatch[0], 10);
+            isHighWar = (syncInt % 2 !== 0);
+        }
+    }
+
+    const cleanOurTag = String(ourClanTag || "").replace("#", "").trim().toUpperCase();
+    const cleanOppTag = String(oppClanTag || "").replace("#", "").trim().toUpperCase();
+    const cmp = compareClanTags(cleanOurTag, cleanOppTag);
+    const isWin = cmp === 0 ? false : (isHighWar ? cmp > 0 : cmp < 0);
+
+    const tieBreakerNote = `\n⚖️ **Same Points Tie-Breaker (High/Low Lotto):**\n` +
+        `• War Sync Type: **${isHighWar ? "HIGH WAR" : "LOW WAR"}**\n` +
+        `• Tags Compared: \`#${cleanOurTag}\` vs \`#${cleanOppTag}\`\n` +
+        `• Result: **${isWin ? "We Win" : "Opponent Wins"}** based on Tag Comparison!`;
+
+    return { isWin, decidedBy: "tiebreaker", isHighWar, tieBreakerNote };
+}
+
+function parseCocTimeMs(apiTime) {
+    if (!apiTime || typeof apiTime !== "string") return null;
+    const iso = apiTime.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})/, "$1-$2-$3T$4:$5:$6");
+    const ms = Date.parse(iso);
+    return Number.isFinite(ms) ? ms : null;
+}
+
+const swapReminderTimers = new Map();
+
+async function sendFwaSwapReminder(client, clanTag, expectedWarId = null) {
+    try {
+        const dataManager = require("../../../utils/dataManager.js");
+        const warTypeData = dataManager.getWarType();
+        const entry = warTypeData[clanTag];
+        if (!entry) return false;
+        if (entry.wartype !== "Blacklisted Match" && entry.wartype !== "Mismatch") return false;
+        if (entry.swapNotified) return false;
+        if (expectedWarId && entry.warId && entry.warId !== expectedWarId) return false;
+
+        const clanRoles = dataManager.getClanRoles();
+        const roleData = clanRoles[clanTag];
+        if (!roleData) return false;
+
+        const targetChannelId = roleData.mailChannelId && roleData.mailChannelId.trim() !== ""
+            ? roleData.mailChannelId.trim()
+            : roleData.channelId;
+        if (!targetChannelId) return false;
+
+        // Mark notified before sending to prevent duplicates
+        entry.swapNotified = true;
+        dataManager.saveWarType(warTypeData);
+
+        const channel = await client.channels.fetch(targetChannelId).catch(() => null);
+        if (!channel || !channel.isTextBased()) return false;
+
+        const ping = roleData.roleId ? `<@&${roleData.roleId}>` : "";
+        const swapEmbed = new EmbedBuilder()
+            .setTitle("🔄 Swap Back to Your FWA Base")
+            .setColor(0x2ECC71)
+            .setDescription("War has started! Please switch your active base back to your **FWA base** now so you're ready for the next war.")
+            .setTimestamp();
+
+        await channel.send({
+            content: ping || undefined,
+            embeds: [swapEmbed]
+        }).catch(() => null);
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
+function scheduleFwaSwapReminder(client, clanTag, startTime, warId) {
+    if (swapReminderTimers.has(clanTag)) {
+        clearTimeout(swapReminderTimers.get(clanTag));
+        swapReminderTimers.delete(clanTag);
+    }
+
+    const startMs = parseCocTimeMs(startTime);
+    if (!startMs) return;
+
+    const delayMs = Math.max(0, startMs - Date.now());
+    // Cap setTimeout to max 32-bit signed int (~24.8 days)
+    if (delayMs > 2147483647) return;
+
+    const timer = setTimeout(() => {
+        swapReminderTimers.delete(clanTag);
+        sendFwaSwapReminder(client, clanTag, warId).catch(() => {});
+    }, delayMs);
+    if (timer.unref) timer.unref();
+    swapReminderTimers.set(clanTag, timer);
+}
+
 function stripHtml(html) {
     return html
         .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
@@ -41,7 +182,7 @@ async function fetchDetailedWarData(tag, opponentTagFromApi = "N/A", logger = nu
         const activeFwaMatch = bodyText.match(/Active FWA\s*:\s*(Yes|No)/i);
         const isActiveFWA = activeFwaMatch ? (activeFwaMatch[1].toLowerCase() === 'yes') : false;
 
-        const pointsMatch = bodyText.match(/Point Balance\s*:\s*(\d+)/i);
+        const pointsMatch = bodyText.match(/Point Balance\s*:\s*(-?\d+)/i);
         const pointsSummary = pointsMatch ? pointsMatch[1] : "N/A";
 
         let opponentName = "Unknown";
@@ -156,11 +297,23 @@ async function dispatchWarEmbed(client, coc, emojiUtils, clanTag, roleData, clan
         .setTimestamp();
 
     const warTypeData = dataManager.getWarType();
+    const warId = currentWar ? `${currentWar.opponent?.tag || opponentTag}_${currentWar.preparationStartTime || "N/A"}` : null;
+    const isBlOrMis = matchType === "Blacklisted Match" || matchType === "Mismatch";
     warTypeData[clanTag] = {
         wartype: matchType,
-        result: matchType === "FWA Match" ? (isWin ? "win" : "lose") : "N/A"
+        result: matchType === "FWA Match" ? (isWin ? "win" : "lose") : "N/A",
+        warId,
+        startTime: currentWar?.startTime || null,
+        swapNotified: false
     };
     dataManager.saveWarType(warTypeData);
+
+    if (isBlOrMis && currentWar?.startTime && (roleData.clanType || "fwa").toLowerCase() === "fwa") {
+        scheduleFwaSwapReminder(client, clanTag, currentWar.startTime, warId);
+    } else if (swapReminderTimers.has(clanTag)) {
+        clearTimeout(swapReminderTimers.get(clanTag));
+        swapReminderTimers.delete(clanTag);
+    }
 
     const targetChannelId = roleData.mailChannelId && roleData.mailChannelId.trim() !== "" ? roleData.mailChannelId : roleData.channelId;
     const channel = await client.channels.fetch(targetChannelId).catch(() => null);
@@ -312,7 +465,7 @@ async function sendWarNotification(client, coc, emojiUtils, clanTag, roleData, a
 
                 let matchType = "Mismatch";
                 let isOpponentFWA = false;
-                let oppPoints = 0;
+                let oppPoints = null;
                 let isWin = false;
 
                 const opponentTagToCheck = opponentTagFromApi !== "N/A" ? opponentTagFromApi : fwaData.warInfo?.opponentTag;
@@ -323,9 +476,9 @@ async function sendWarNotification(client, coc, emojiUtils, clanTag, roleData, a
                         if (oppBodyText.match(/Active FWA\s*:\s*Yes/i) || oppBodyText.includes("FWA Points: Clan")) {
                             isOpponentFWA = true;
                         }
-                        const oppPointsMatch = oppBodyText.match(/Point Balance\s*:\s*(\d+)/i);
+                        const oppPointsMatch = oppBodyText.match(/Point Balance\s*:\s*(-?\d+)/i);
                         if (oppPointsMatch) {
-                            oppPoints = parseInt(oppPointsMatch[1], 10) || 0;
+                            oppPoints = parseInt(oppPointsMatch[1], 10);
                         }
                     } catch (e) { }
                 }
@@ -336,40 +489,22 @@ async function sendWarNotification(client, coc, emojiUtils, clanTag, roleData, a
                     throw new Error("Opponent is not FWA or not an FWA match, falling back to manual prompt");
                 }
 
-                const ourPoints = parseInt(fwaData.pointsSummary, 10) || 0;
+                const ourPoints = parseInt(fwaData.pointsSummary, 10);
+                if (!Number.isFinite(ourPoints) || !Number.isFinite(oppPoints)) {
+                    throw new Error("Could not parse point balance for both clans, falling back to manual prompt");
+                }
 
-                if (ourPoints > oppPoints) {
-                    isWin = true;
-                } else if (ourPoints < oppPoints) {
-                    isWin = false;
-                } else {
-                    let isHighWar = false;
-                    const predLower = (fwaData.prediction || "").toLowerCase();
-                    if (predLower.includes("high sync") || predLower.includes("high lotto") || predLower.includes("high tag") || predLower.includes("high war")) {
-                        isHighWar = true;
-                    } else if (predLower.includes("low sync") || predLower.includes("low lotto") || predLower.includes("low tag") || predLower.includes("low war")) {
-                        isHighWar = false;
-                    } else {
-                        const syncStr = fwaData.warInfo?.syncNumber || "";
-                        const syncMatch = syncStr.match(/\d+/);
-                        if (syncMatch) {
-                            const syncInt = parseInt(syncMatch[0], 10);
-                            isHighWar = (syncInt % 2 !== 0);
-                        }
-                    }
-
-                    const cleanOurTag = clanTag.replace("#", "").toUpperCase();
-                    const cleanOppTag = opponentTagToCheck ? opponentTagToCheck.replace("#", "").toUpperCase() : "";
-
-                    if (cleanOurTag && cleanOppTag && cleanOurTag !== cleanOppTag) {
-                        const isOurTagHigher = cleanOurTag > cleanOppTag;
-                        isWin = isHighWar ? isOurTagHigher : !isOurTagHigher;
-                    }
-
-                    fwaData.tieBreakerNote = `\n⚖️ **Same Points Tie-Breaker (High/Low Lotto):**\n` +
-                        `• War Sync Type: **${isHighWar ? "HIGH WAR" : "LOW WAR"}**\n` +
-                        `• Tags Compared: \`#${cleanOurTag}\` vs \`#${cleanOppTag}\`\n` +
-                        `• Result: **${isWin ? "We Win" : "Opponent Wins"}** based on Tag Comparison!`;
+                const outcome = determineFwaWarOutcome({
+                    ourClanTag: clanTag,
+                    oppClanTag: opponentTagToCheck,
+                    ourPoints,
+                    oppPoints,
+                    prediction: fwaData.prediction,
+                    syncNumber: fwaData.warInfo?.syncNumber
+                });
+                isWin = outcome.isWin;
+                if (outcome.tieBreakerNote) {
+                    fwaData.tieBreakerNote = outcome.tieBreakerNote;
                 }
 
                 const success = await dispatchWarEmbed(client, coc, emojiUtils, clanTag, roleData, clanData, currentWar, matchType, isWin, fwaData, apiLogger);
@@ -548,12 +683,24 @@ module.exports = {
 
         console.log("📡 War monitoring service started via mail.js");
 
-        const parseCocTimeMs = (apiTime) => {
-            if (!apiTime || typeof apiTime !== "string") return null;
-            const iso = apiTime.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})/, "$1-$2-$3T$4:$5:$6");
-            const ms = Date.parse(iso);
-            return Number.isFinite(ms) ? ms : null;
-        };
+        // Restore pending BL/Mismatch battle-day swap reminders after restart
+        try {
+            const warTypeData = dataManager.getWarType();
+            const clanRoles = dataManager.getClanRoles();
+            for (const [tag, entry] of Object.entries(warTypeData)) {
+                if (!entry || entry.swapNotified) continue;
+                if (entry.wartype !== "Blacklisted Match" && entry.wartype !== "Mismatch") continue;
+                const roleInfo = clanRoles[tag];
+                if (!roleInfo || (roleInfo.clanType || "fwa").toLowerCase() !== "fwa") continue;
+                if (entry.startTime) {
+                    const startMs = parseCocTimeMs(entry.startTime);
+                    // Only restore if battle day hasn't long passed (> 24h ago)
+                    if (startMs && Date.now() - startMs < 24 * 60 * 60 * 1000) {
+                        scheduleFwaSwapReminder(client, tag, entry.startTime, entry.warId || null);
+                    }
+                }
+            }
+        } catch (_) {}
 
         const nextCheckAt = new Map(); // clanTag -> timestamp (ms) for adaptive polling
         let isMonitorRunning = false;
@@ -686,5 +833,9 @@ module.exports = {
     fetchDetailedWarData,
     sendWarNotification,
     fwaFetch,
-    stripHtml
+    stripHtml,
+    compareClanTags,
+    determineFwaWarOutcome,
+    sendFwaSwapReminder,
+    scheduleFwaSwapReminder
 };

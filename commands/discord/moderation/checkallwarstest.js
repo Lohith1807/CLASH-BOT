@@ -126,8 +126,8 @@ async function sendWarNotificationTest(client, coc, emojiUtils, clanTag, roleDat
                 if (oppBodyText.match(/Active FWA\s*:\s*Yes/i) || oppBodyText.includes("FWA Points: Clan")) {
                     isOpponentFWA = true;
                 }
-                const oppPointsMatch = oppBodyText.match(/Point Balance\s*:\s*(\d+)/i);
-                if (oppPointsMatch) oppPoints = parseInt(oppPointsMatch[1], 10) || 0;
+                const oppPointsMatch = oppBodyText.match(/Point Balance\s*:\s*(-?\d+)/i);
+                if (oppPointsMatch) oppPoints = parseInt(oppPointsMatch[1], 10);
             } catch (e) { }
         }
 
@@ -173,34 +173,16 @@ async function sendWarNotificationTest(client, coc, emojiUtils, clanTag, roleDat
         };
 
         const ourPoints = parseInt(fwaData.pointsSummary, 10) || 0;
-        let isWin = false;
-        let tieBreakerNote = "";
-
-        if (ourPoints > oppPoints) {
-            isWin = true;
-        } else if (ourPoints < oppPoints) {
-            isWin = false;
-        } else {
-            let isHighWar = false;
-            const predLower = (fwaData.prediction || "").toLowerCase();
-            if (predLower.includes("high sync") || predLower.includes("high lotto") || predLower.includes("high tag") || predLower.includes("high war")) {
-                isHighWar = true;
-            } else if (predLower.includes("low sync") || predLower.includes("low lotto") || predLower.includes("low tag") || predLower.includes("low war")) {
-                isHighWar = false;
-            } else {
-                const syncStr = fwaData.warInfo?.syncNumber || "";
-                const syncMatch = syncStr.match(/\d+/);
-                if (syncMatch) isHighWar = (parseInt(syncMatch[0], 10) % 2 !== 0);
-            }
-
-            const cleanOurTag = clanTag.replace("#", "").toUpperCase();
-            const cleanOppTag = opponentTagToCheck ? opponentTagToCheck.replace("#", "").toUpperCase() : "";
-            if (cleanOurTag && cleanOppTag && cleanOurTag !== cleanOppTag) {
-                const isOurTagHigher = cleanOurTag > cleanOppTag;
-                isWin = isHighWar ? isOurTagHigher : !isOurTagHigher;
-            }
-            tieBreakerNote = `\n⚖️ **Tie-Breaker:** ${isHighWar ? "HIGH WAR" : "LOW WAR"} | Tags: \`#${cleanOurTag}\` vs \`#${cleanOppTag}\` → **${isWin ? "We Win" : "Opponent Wins"}**`;
-        }
+        const outcome = require("./send-fwamails.js").determineFwaWarOutcome({
+            ourClanTag: clanTag,
+            oppClanTag: opponentTagToCheck,
+            ourPoints,
+            oppPoints: Number.isFinite(oppPoints) ? oppPoints : 0,
+            prediction: fwaData.prediction,
+            syncNumber: fwaData.warInfo?.syncNumber
+        });
+        const isWin = outcome.isWin;
+        const tieBreakerNote = outcome.tieBreakerNote;
 
         const dataManager = require('../../../utils/dataManager.js');
         const warRules = dataManager.formatMailRules(matchType, isWin, emojiUtils, clanTag);
