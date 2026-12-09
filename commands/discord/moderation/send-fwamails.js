@@ -241,7 +241,7 @@ async function dispatchWarEmbed(client, coc, emojiUtils, clanTag, roleData, clan
                         : "";
                     const oppTagFormatted = cleanOppTag ? `#${cleanOppTag}` : "#Opponentclantag";
                     const singleRepCmd = `!match ${oppTagFormatted}`;
-                    const dualRepCmd = `!match ${ourTagFormatted} ${oppTagFormatted}`;
+                    const dualRepCmd = `!match_spec ${ourTagFormatted} ${oppTagFormatted}`;
 
                     const repEmbed = new EmbedBuilder()
                         .setColor(meta.color)
@@ -548,17 +548,34 @@ module.exports = {
 
         console.log("📡 War monitoring service started via mail.js");
 
-        setInterval(async () => {
+        const parseCocTimeMs = (apiTime) => {
+            if (!apiTime || typeof apiTime !== "string") return null;
+            const iso = apiTime.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})/, "$1-$2-$3T$4:$5:$6");
+            const ms = Date.parse(iso);
+            return Number.isFinite(ms) ? ms : null;
+        };
+
+        const nextCheckAt = new Map(); // clanTag -> timestamp (ms) for adaptive polling
+        let isMonitorRunning = false;
+        const runFwaWarMonitor = async () => {
+            if (isMonitorRunning) return;
+            isMonitorRunning = true;
             try {
+                const now = Date.now();
                 const clanRoles = dataManager.getClanRoles();
                 let warState = fs.existsSync(STATE_PATH) ? JSON.parse(fs.readFileSync(STATE_PATH, "utf-8")) : {};
 
-                for (const [tag, roleData] of Object.entries(clanRoles)) {
-                    if (roleData.clanType && roleData.clanType.toLowerCase() !== "fwa") continue;
+                const fwaEntries = Object.entries(clanRoles).filter(([tag, roleData]) =>
+                    (!roleData.clanType || roleData.clanType.toLowerCase() === "fwa") &&
+                    (nextCheckAt.get(tag) || 0) <= now
+                );
+
+                await Promise.all(fwaEntries.map(async ([tag, roleData]) => {
                     try {
                         const currentWar = await coc.getCurrentWar(tag);
-                        if (!currentWar || currentWar.state === "notInWar") {
-                            continue;
+                        if (!currentWar || currentWar.state === "notInWar" || currentWar.state === "warEnded") {
+                            nextCheckAt.set(tag, Date.now() + 30 * 1000);
+                            return;
                         }
 
                         const warUniqueId = `${currentWar.opponent.tag}_${currentWar.preparationStartTime}`;
@@ -570,10 +587,27 @@ module.exports = {
                                 fs.writeFileSync(STATE_PATH, JSON.stringify(warState, null, 2));
                             }
                         }
-                    } catch (err) { }
-                }
-            } catch (error) { }
-        }, 10 * 60 * 1000);
+
+                        // Skip polling while clan is in preparation/inWar until endTime
+                        const endMs = parseCocTimeMs(currentWar.endTime);
+                        if (endMs && endMs > Date.now()) {
+                            nextCheckAt.set(tag, endMs);
+                        } else {
+                            nextCheckAt.set(tag, Date.now() + 30 * 1000);
+                        }
+                    } catch (err) {
+                        nextCheckAt.set(tag, Date.now() + 60 * 1000);
+                    }
+                }));
+            } catch (error) {
+            } finally {
+                isMonitorRunning = false;
+            }
+        };
+
+        // Run immediately on startup and tick every 30s (clans in war are skipped until endTime)
+        runFwaWarMonitor();
+        setInterval(runFwaWarMonitor, 30 * 1000);
 
         client.on('interactionCreate', async interaction => {
             if (!interaction.isButton() || !interaction.customId.startsWith('manwar_')) return;

@@ -879,7 +879,7 @@ async function handleInteraction(interaction, context) {
             const oppTag = cleanOppTag && cleanOppTag !== "NONE" ? `#${cleanOppTag}` : "#Opponentclantag";
 
             const cmdText = mode === "dual"
-                ? `!match ${ourTag} ${oppTag}`
+                ? `!match_spec ${ourTag} ${oppTag}`
                 : `!match ${oppTag}`;
 
             return interaction.reply({
