@@ -145,6 +145,10 @@ module.exports = {
     await interaction.editReply({
         content: null,
         embeds: embeds
+    }).catch(err => {
+        if (err.code !== 10008 && err.code !== 10003 && err.code !== 10062) {
+            console.error('Failed to edit /reject reply:', err.message);
+        }
     });
   }
 };
