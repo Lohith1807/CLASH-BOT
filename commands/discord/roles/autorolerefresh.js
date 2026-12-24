@@ -375,18 +375,49 @@ module.exports = {
                 .setColor((result.hasChanges || nicknameUpdated) ? 0xE74C3C : 0x2ECC71)
                 .setTimestamp();
 
-            const accountLines = accountDetails.map(a =>
-                `${a.inAlliance ? '✅' : '❌'} \`${a.tag}\` — **${a.name}** → ${a.clan}${a.allianceName ? ` *(${a.allianceName})*` : ''}`
-            ).join('\n') || 'No linked accounts';
-            statusEmbed.addFields({ name: '🔗 Linked Accounts', value: accountLines, inline: false });
+            const splitFieldLines = (lines, maxLen = 1024) => {
+                const chunks = [];
+                let current = '';
+                for (const line of lines) {
+                    const safeLine = line.length > maxLen ? `${line.slice(0, maxLen - 3)}...` : line;
+                    const candidate = current ? `${current}\n${safeLine}` : safeLine;
+                    if (candidate.length > maxLen) {
+                        if (current) chunks.push(current);
+                        current = safeLine;
+                    } else {
+                        current = candidate;
+                    }
+                }
+                if (current) chunks.push(current);
+                return chunks;
+            };
 
-            const rolesValue = currentAllianceRoles.length > 0
-                ? currentAllianceRoles.join('\n')
-                : 'No alliance roles currently held';
-            statusEmbed.addFields({ name: '🎭 Current Alliance Roles', value: rolesValue, inline: false });
+            const accountLineArr = accountDetails.map(a =>
+                `${a.inAlliance ? '✅' : '❌'} \`${a.tag}\` — **${a.name}** → ${a.clan}${a.allianceName ? ` *(${a.allianceName})*` : ''}`
+            );
+            const accountChunks = accountLineArr.length > 0 ? splitFieldLines(accountLineArr) : ['No linked accounts'];
+            accountChunks.forEach((chunk, idx) => {
+                statusEmbed.addFields({
+                    name: idx === 0 ? '🔗 Linked Accounts' : `🔗 Linked Accounts (${idx + 1})`,
+                    value: chunk,
+                    inline: false
+                });
+            });
+
+            const rolesChunks = currentAllianceRoles.length > 0
+                ? splitFieldLines(currentAllianceRoles)
+                : ['No alliance roles currently held'];
+            rolesChunks.forEach((chunk, idx) => {
+                statusEmbed.addFields({
+                    name: idx === 0 ? '🎭 Current Alliance Roles' : `🎭 Current Alliance Roles (${idx + 1})`,
+                    value: chunk,
+                    inline: false
+                });
+            });
 
             // Display nickname formatting update
-            statusEmbed.addFields({ name: '📝 Nickname', value: nickChangeStr, inline: false });
+            const safeNickStr = (nickChangeStr || 'Unchanged').slice(0, 1024);
+            statusEmbed.addFields({ name: '📝 Nickname', value: safeNickStr, inline: false });
 
             const hasAnyChange = result.hasChanges || nicknameUpdated;
             if (hasAnyChange) {
@@ -394,7 +425,14 @@ module.exports = {
                 if (result.rolesAdded?.length > 0) changeLines.push(`**Added:** ${result.rolesAdded.join(', ')}`);
                 if (result.rolesRemoved?.length > 0) changeLines.push(`**Removed:** ${result.rolesRemoved.join(', ')}`);
                 if (nicknameUpdated) changeLines.push(`**Nickname:** Updated`);
-                statusEmbed.addFields({ name: '⚡ Changes Made This Sync', value: changeLines.join('\n'), inline: false });
+                const changeChunks = splitFieldLines(changeLines);
+                changeChunks.forEach((chunk, idx) => {
+                    statusEmbed.addFields({
+                        name: idx === 0 ? '⚡ Changes Made This Sync' : `⚡ Changes Made This Sync (${idx + 1})`,
+                        value: chunk,
+                        inline: false
+                    });
+                });
             } else {
                 statusEmbed.addFields({ name: '⚡ Changes', value: 'No changes made this sync', inline: false });
             }
