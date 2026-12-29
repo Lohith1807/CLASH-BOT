@@ -131,26 +131,36 @@ module.exports = {
                         accName = data.name;
                     } catch (e) {
                     }
+                    const cleanAccTag = acc.tag.replace("#", "").toUpperCase();
                     options.push({
-                        label: `${accName} (#${acc.tag.replace("#", "").toUpperCase()})`,
-                        value: JSON.stringify({ tag: acc.tag.replace("#", "").toUpperCase(), name: accName })
+                        label: `${accName || cleanAccTag} (#${cleanAccTag})`.slice(0, 100),
+                        value: JSON.stringify({ tag: cleanAccTag, name: (accName || cleanAccTag).slice(0, 60) }).slice(0, 100)
                     });
                 }
 
-                const row = new ActionRowBuilder().addComponents(
-                    new StringSelectMenuBuilder()
-                        .setCustomId("select-tag")
-                        .setPlaceholder("Choose a Clash account")
-                        .addOptions(options)
-                );
+                // Discord allows max 25 options per select menu and max 5 action rows per message
+                const rows = [];
+                for (let i = 0; i < options.length && rows.length < 5; i += 25) {
+                    const chunk = options.slice(i, i + 25);
+                    const startNum = i + 1;
+                    const endNum = i + chunk.length;
+                    rows.push(
+                        new ActionRowBuilder().addComponents(
+                            new StringSelectMenuBuilder()
+                                .setCustomId(`select-tag-${rows.length}`)
+                                .setPlaceholder(options.length > 25 ? `Choose a Clash account (${startNum}-${endNum})` : "Choose a Clash account")
+                                .addOptions(chunk)
+                        )
+                    );
+                }
 
                 const prompt = await message.channel.send({
                     content: `🔎 ${message.author}, please choose which account you want to check:`,
-                    components: [row]
+                    components: rows
                 });
 
                 const collector = prompt.createMessageComponentCollector({
-                    filter: i => i.user.id === message.author.id,
+                    filter: i => i.user.id === message.author.id && i.customId.startsWith("select-tag"),
                     max: 1,
                     time: 30000
                 });
