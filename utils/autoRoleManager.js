@@ -386,8 +386,7 @@ async function syncUser(client, config, coc, dataManager, userId, monitoredClans
     }
 
     if (GLOBAL_ROLE_ID) {
-        const isExemptFromGlobal = 
-            (config.VIP_USER_IDS && config.VIP_USER_IDS.includes(userId)) ||
+        const isExemptFromGlobal =
             (config.ADMIN_ROLE_IDS && config.ADMIN_ROLE_IDS.some(id => member.roles.cache.has(id)));
 
         if (currentClanTags.length === 0) {

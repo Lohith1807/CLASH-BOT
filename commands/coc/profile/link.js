@@ -27,7 +27,6 @@ function canForceAction(author, member, config, guild, dataManager = null) {
     const targetObj = member || author;
     if (checkPermission('forcelink', targetObj)) return true;
     if (guild && guild.ownerId === author.id) return true;
-    if (config?.VIP_USER_IDS && config.VIP_USER_IDS.includes(author.id)) return true;
 
     if (member) {
         if (member.permissions && typeof member.permissions.has === "function") {

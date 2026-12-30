@@ -125,7 +125,11 @@ client.activeTicketTimers = new Map();
 function isBotOwner(user) {
   if (!user) return false;
   const userId = user.id || user;
-  if (config.VIP_USER_IDS && config.VIP_USER_IDS.includes(userId)) return true;
+  if (config.ADMIN_ROLE_IDS && config.ADMIN_ROLE_IDS.length > 0 && config.GUILD_ID) {
+    const guild = client.guilds.cache.get(config.GUILD_ID);
+    const guildMember = guild?.members.cache.get(userId);
+    if (guildMember && config.ADMIN_ROLE_IDS.some(id => guildMember.roles.cache.has(id))) return true;
+  }
   if (process.env.OWNER_ID && process.env.OWNER_ID === userId) return true;
   if (client.application?.owner) {
     if (client.application.owner.id === userId) return true;

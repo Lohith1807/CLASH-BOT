@@ -10,7 +10,6 @@ function canForceAction(author, member, config, guild) {
     const targetObj = member || author;
     if (checkPermission('forceunlink', targetObj)) return true;
     if (guild && guild.ownerId === author.id) return true;
-    if (config?.VIP_USER_IDS && config.VIP_USER_IDS.includes(author.id)) return true;
 
     if (member) {
         if (member.permissions && typeof member.permissions.has === "function") {
