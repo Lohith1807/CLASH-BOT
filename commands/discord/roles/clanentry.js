@@ -452,6 +452,55 @@ module.exports = {
 
             await interaction.editReply({ embeds: [embed] });
 
+            // Log new clan addition to Clan-Logs
+            try {
+                const clanLogChannelId = config?.CLAN_LOG_CHANNEL_ID || process.env.CLAN_LOG_CHANNEL_ID || "1587828884307709972";
+                const clanLogChannel = interaction.guild.channels.cache.get(clanLogChannelId) || await interaction.guild.channels.fetch(clanLogChannelId).catch(() => null);
+                if (clanLogChannel && clanLogChannel.isTextBased()) {
+                    const statusLabel = (finalStatus || "official").toLowerCase() === "unofficial" ? "Unofficial" : "Official";
+                    const typeLabel = (finalType || "fwa").toUpperCase();
+                    const clanLogEmbed = new EmbedBuilder()
+                        .setTitle("🆕 New Clan Added")
+                        .setColor(0x2ecc71)
+                        .addFields(
+                            { name: "Clan", value: `${officialClanName || nickName || clanTag} (\`${clanTag}\`)`, inline: true },
+                            { name: "Status", value: statusLabel, inline: true },
+                            { name: "Type", value: typeLabel, inline: true },
+                            { name: "Added By", value: `${interaction.user.tag} (<@${interaction.user.id}>)`, inline: false }
+                        )
+                        .setTimestamp();
+                    await clanLogChannel.send({ embeds: [clanLogEmbed] }).catch(() => null);
+                }
+            } catch (_) {}
+
+            // Send welcome embed to the clan's leadership channel
+            if (finalLeadChannelId) {
+                try {
+                    const leadChannel = await interaction.guild.channels.fetch(finalLeadChannelId).catch(() => null);
+                    if (leadChannel && leadChannel.isTextBased()) {
+                        const leaderRolePing = leaderRole && leaderRole.id ? `<@&${leaderRole.id}>` : "";
+                        const statusLabel = (finalStatus || "official").toLowerCase() === "unofficial" ? "Unofficial" : "Official";
+                        const typeLabel = (finalType || "fwa").toUpperCase();
+                        const welcomeEmbed = new EmbedBuilder()
+                            .setTitle("🎉 Welcome to Blood Alliance!")
+                            .setColor(0x2ecc71)
+                            .setDescription(
+                                `Congratulations! **${officialClanName || nickName || clanTag}** (\`${clanTag}\`) has been added to **Blood Alliance**!\n` +
+                                `We're excited to have you and your team with us.\n\n` +
+                                `**Clan Status:** ${statusLabel}\n` +
+                                `**Clan Type:** ${typeLabel}`
+                            )
+                            .setTimestamp();
+                        await leadChannel.send({
+                            content: leaderRolePing || undefined,
+                            embeds: [welcomeEmbed]
+                        }).catch(() => null);
+                    }
+                } catch (welcomeErr) {
+                    console.error("Failed to send welcome message to leadership chat:", welcomeErr);
+                }
+            }
+
             // If registered clan is an FWA clan, immediately send war weight submission prompt to leadership chat
             if (finalType && finalType.toLowerCase() === "fwa" && finalLeadChannelId) {
                 try {

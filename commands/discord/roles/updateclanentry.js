@@ -150,10 +150,10 @@ module.exports = {
             let currentClan = currentRoles[clanTag];
 
             const logChange = async (action, details) => {
-                const syncChannelId = context.config?.SYNC_LOG_ID || process.env.SYNC_LOG_ID;
-                if (!syncChannelId) return;
+                const clanLogChannelId = context.config?.CLAN_LOG_CHANNEL_ID || process.env.CLAN_LOG_CHANNEL_ID || 1587828884307709972;
+                if (!clanLogChannelId) return;
                 try {
-                    const logChannel = await i.client.channels.fetch(syncChannelId).catch(() => null);
+                    const logChannel = await i.client.channels.fetch(clanLogChannelId).catch(() => null);
                     if (logChannel) {
                         const embed = new EmbedBuilder()
                             .setTitle("Clan Leadership Update")

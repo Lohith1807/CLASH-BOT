@@ -102,7 +102,7 @@ module.exports = {
 
                     await i.editReply({ embeds: [successEmbed], components: [] });
 
-                    const logChannelId = config.LOG_CHANNEL_ID;
+                    const logChannelId = config.MOD_LOG_CHANNEL_ID || process.env.MOD_LOG_CHANNEL_ID || '1587826902314385501';
                     if (logChannelId) {
                         const logChannel = interaction.guild.channels.cache.get(logChannelId)
                             || await interaction.guild.channels.fetch(logChannelId).catch(() => null);

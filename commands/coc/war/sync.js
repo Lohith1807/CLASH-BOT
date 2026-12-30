@@ -138,8 +138,8 @@ async function logToChannel(context, msg) {
                             lower.includes("econnreset") || lower.includes("etimedout") || lower.includes("api_maintenance_pause");
         if (isIgnorable && !isTokenError) return;
     }
-    const { client, config, EmbedBuilder } = context;
-    const LOG_CHANNEL_ID = config.LOG_CHANNEL_ID;
+    const { client, config } = context;
+    const LOG_CHANNEL_ID = config.SYNC_LOG_ID || process.env.SYNC_LOG_ID || "1432018738286166016";
     try {
         const logChannel = await client.channels.fetch(LOG_CHANNEL_ID).catch(() => null);
         if (logChannel?.isTextBased()) {

@@ -47,7 +47,7 @@ module.exports = {
       // Fetch guild members to populate cache (silently fall back to cache if rate limited)
       await message.guild.members.fetch().catch(() => {});
 
-      const logChannelId = config.LOG_CHANNEL_ID;
+      const logChannelId = config.NAME_ROLE_LOG_CHANNEL_ID || process.env.NAME_ROLE_LOG_CHANNEL_ID || '1587828517293523108';
       const logChannel = logChannelId ? (message.guild.channels.cache.get(logChannelId) || await message.guild.channels.fetch(logChannelId).catch(() => null)) : null;
       if (!logChannel) {
         return message.channel.send("❌ Log channel not found.");

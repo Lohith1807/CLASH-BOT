@@ -82,7 +82,7 @@ async function checkAutoRoles(client, config, coc, dataManager) {
     if (isAutoRoleCheckRunning) return;
     isAutoRoleCheckRunning = true;
     try {
-    const LOG_CHANNEL_ID = config.AUTOROLE_LOG_CHANNEL_ID || process.env.AUTOROLE_LOG_CHANNEL_ID;
+    const LOG_CHANNEL_ID = config.NAME_ROLE_LOG_CHANNEL_ID || process.env.NAME_ROLE_LOG_CHANNEL_ID || "1587828517293523108";
     if (!LOG_CHANNEL_ID) return;
 
     const logChannel = await client.channels.fetch(LOG_CHANNEL_ID).catch(() => null);

@@ -170,6 +170,24 @@ module.exports = {
                             console.error(`[ClanRevoke] Error removing clan rules entry for ${clanTag}:`, err.message);
                         }
 
+                        // Log clan deletion to Clan-Logs
+                        try {
+                            const clanLogChannelId = config?.CLAN_LOG_CHANNEL_ID || process.env.CLAN_LOG_CHANNEL_ID || "1587828884307709972";
+                            const clanLogChannel = guild.channels.cache.get(clanLogChannelId) || await guild.channels.fetch(clanLogChannelId).catch(() => null);
+                            if (clanLogChannel && clanLogChannel.isTextBased()) {
+                                const revokeLogEmbed = new EmbedBuilder()
+                                    .setTitle("🗑️ Clan Entry Deleted")
+                                    .setColor(0xe74c3c)
+                                    .addFields(
+                                        { name: "Clan Tag", value: `\`${clanTag}\``, inline: true },
+                                        { name: "Nickname", value: entryData.nickName || "N/A", inline: true },
+                                        { name: "Deleted By", value: `${interaction.user.tag} (<@${interaction.user.id}>)`, inline: false }
+                                    )
+                                    .setTimestamp();
+                                await clanLogChannel.send({ embeds: [revokeLogEmbed] }).catch(() => null);
+                            }
+                        } catch (_) {}
+
                         await interaction.editReply({
                             embeds: [
                                 new EmbedBuilder()
