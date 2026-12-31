@@ -23,6 +23,7 @@ const helpAssistance = require('./embeds/helpAssistance');
 const warClanEntry = require('./embeds/warClanEntry');
 const staffTicketTracker = require('../staffTicketTracker');
 const ticketDataStore = require('../ticketDataStore');
+const ticketPanelStore = require('./ticketPanelStore');
 const { formatTicketName, getTicketType } = require('./ticketNameUtils');
 
 const EMOJI_NAMES = {
@@ -169,6 +170,58 @@ function buildAccountSelectPayload(appType, accounts, page = 0, clanTypeLabel) {
     return { content, components };
 }
 
+function buildTicketPermissionOverwrites({ guild, userId, catCfg, fallbackFn }) {
+    const overwrites = [
+        {
+            id: guild.id,
+            deny: [PermissionFlagsBits.ViewChannel],
+        },
+        {
+            id: userId,
+            allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles],
+        }
+    ];
+
+    const addAllow = (targetId) => {
+        const cleanId = String(targetId || '').trim();
+        if (!cleanId || cleanId === guild.id || cleanId === userId) return;
+        if (!overwrites.some(o => o.id === cleanId)) {
+            overwrites.push({
+                id: cleanId,
+                allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles],
+            });
+        }
+    };
+
+    // Ticket owner is always added by default; only roles & members configured in RAM access/pings are added extra
+    if (catCfg) {
+        const configuredAccessRoles = Array.isArray(catCfg.access?.roleIds) ? catCfg.access.roleIds : [];
+        const configuredAccessUsers = Array.isArray(catCfg.access?.userIds) ? catCfg.access.userIds : [];
+        const pingEnabled = catCfg.ping?.enabled !== false;
+        const pingRoleIds = pingEnabled
+            ? [
+                ...(catCfg.ping?.normalRoleIds || []),
+                ...(catCfg.ping?.ghostRoleIds || []),
+                ...(catCfg.ping?.roleIds || [])
+            ]
+            : [];
+        const pingUserIds = pingEnabled
+            ? [
+                ...(catCfg.ping?.normalUserIds || []),
+                ...(catCfg.ping?.ghostUserIds || []),
+                ...(catCfg.ping?.userIds || [])
+            ]
+            : [];
+
+        for (const roleId of [...configuredAccessRoles, ...pingRoleIds]) addAllow(roleId);
+        for (const memberId of [...configuredAccessUsers, ...pingUserIds]) addAllow(memberId);
+    } else if (typeof fallbackFn === 'function') {
+        fallbackFn(addAllow);
+    }
+
+    return { overwrites, addAllow };
+}
+
 async function createTicketChannel(interaction, context, currentOption, recruitmentTag = null, appliedAccount = null, triggerCustomId = null) {
     const { user, member, guild } = interaction;
     const { client, config, coc, emoji: emojiUtils } = context;
@@ -251,69 +304,24 @@ async function createTicketChannel(interaction, context, currentOption, recruitm
             return true;
         }
 
-        const overwrites = [
-            {
-                id: guild.id,
-                deny: [PermissionFlagsBits.ViewChannel],
-            },
-            {
-                id: user.id,
-                allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles],
-            }
-        ];
+        const categoryKey = ticketPanelStore.resolveCategoryKey(originId) || (ticketType === 'War-Entry' ? 'war' : 'fwa');
+        const catCfg = ticketPanelStore.getCategory(categoryKey);
 
-        if (config.STAFF_ROLE_IDS && Array.isArray(config.STAFF_ROLE_IDS)) {
-            config.STAFF_ROLE_IDS.forEach((roleId, index) => {
-                if (roleId && roleId.trim()) {
-                    // help_general: only server mod (0) + t-mod (1) — exec staff (2+) excluded
-                    if (originId === 'help_general' && index >= 2) return;
-                    overwrites.push({
-                        id: roleId.trim(),
-                        allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles],
+        const { overwrites, addAllow: addChannelAllowOverwrite } = buildTicketPermissionOverwrites({
+            guild,
+            userId: user.id,
+            catCfg,
+            fallbackFn: (addAllow) => {
+                if (config.STAFF_ROLE_IDS && Array.isArray(config.STAFF_ROLE_IDS)) {
+                    config.STAFF_ROLE_IDS.forEach((roleId, index) => {
+                        if (roleId && roleId.trim()) {
+                            if (originId === 'help_general' && index >= 2) return;
+                            addAllow(roleId);
+                        }
                     });
                 }
-            });
-        }
-
-        if (['help_assistance', 'help_general', 'help_clan_change'].includes(originId)) {
-            overwrites.push({
-                id: '1514535148119392377',
-                allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles],
-            });
-        }
-
-        // CWL ticket — restrict to CWL staff role + server mod + admins only (no general staff)
-        if (originId === 'help_cwl') {
-            const CWL_STAFF_ROLE_ID = '1448265928503726161';
-            const userOverwrite = overwrites.find(o => o.id === user.id);
-            const everyoneOverwrite = overwrites.find(o => o.id === guild.id);
-            overwrites.length = 0;
-            if (everyoneOverwrite) overwrites.push(everyoneOverwrite);
-            if (userOverwrite) overwrites.push(userOverwrite);
-
-            overwrites.push({
-                id: CWL_STAFF_ROLE_ID,
-                allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles],
-            });
-
-            if (config.STAFF_ROLE_IDS && config.STAFF_ROLE_IDS[0] && config.STAFF_ROLE_IDS[0].trim()) {
-                overwrites.push({
-                    id: config.STAFF_ROLE_IDS[0].trim(),
-                    allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles],
-                });
             }
-
-            if (config.ADMIN_ROLE_IDS && Array.isArray(config.ADMIN_ROLE_IDS)) {
-                config.ADMIN_ROLE_IDS.forEach(roleId => {
-                    if (roleId && roleId.trim() && !overwrites.find(o => o.id === roleId.trim())) {
-                        overwrites.push({
-                            id: roleId.trim(),
-                            allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles],
-                        });
-                    }
-                });
-            }
-        }
+        });
 
         if (recruitmentTag) {
             let foundSpecific = false;
@@ -325,34 +333,14 @@ async function createTicketChannel(interaction, context, currentOption, recruitm
                 );
 
                 if (clanLeaderRole) {
-                    overwrites.push({
-                        id: clanLeaderRole.id,
-                        allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles],
-                    });
+                    addChannelAllowOverwrite(clanLeaderRole.id);
                     foundSpecific = true;
                 }
             }
 
             if (!foundSpecific) {
                 const globalLeadersRole = guild.roles.cache.find(r => r.name === "Leaders");
-                if (globalLeadersRole && !overwrites.find(o => o.id === globalLeadersRole.id)) {
-                    overwrites.push({
-                        id: globalLeadersRole.id,
-                        allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles],
-                    });
-                }
-            }
-        }
-
-        if (ticketType === 'War-Entry' || originId === 'apply_war') {
-            const mgmtRole = guild.roles.cache.find(r => r.name.toLowerCase().includes("management")) ||
-                guild.roles.cache.find(r => r.name.toLowerCase().includes("mgmt"));
-
-            if (mgmtRole && !overwrites.find(o => o.id === mgmtRole.id)) {
-                overwrites.push({
-                    id: mgmtRole.id,
-                    allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles],
-                });
+                if (globalLeadersRole) addChannelAllowOverwrite(globalLeadersRole.id);
             }
         }
 
@@ -472,11 +460,28 @@ async function createTicketChannel(interaction, context, currentOption, recruitm
 
         const ghostPing = ghostPingRoles.length > 0 ? ` ||${ghostPingRoles.join(' ')}||` : "";
 
-        await channel.send({
-            content: mentionContent + ghostPing,
-            embeds: [welcomeEmbed],
-            components: [appRow, actionRow]
-        });
+        const finalWelcomeEmbed = ticketPanelStore.buildCustomWelcomeEmbed(
+            categoryKey,
+            welcomeEmbed,
+            {
+                user: user.toString(),
+                username: user.username,
+                userId: user.id,
+                ticketId: channelName,
+                channel: channel.toString(),
+                category: ticketType,
+                clanName: clanName || ''
+            }
+        );
+
+        await ticketPanelStore.dispatchTicketPingAndWelcome(
+            channel,
+            categoryKey,
+            mentionContent + ghostPing,
+            finalWelcomeEmbed,
+            [appRow, actionRow],
+            user.id
+        );
 
         // Save ticket data for tracked categories (fwa, warEntry, allianceApply)
         const tdCat = ticketDataStore.resolveCategory(channel.name);
@@ -511,7 +516,11 @@ async function handleTicketInteraction(interaction, context) {
         return true;
     }
 
-    const { customId, guild, user, member } = interaction;
+    let customId = interaction.customId;
+    if (interaction.isStringSelectMenu() && customId === 'ticket_panel_select' && interaction.values?.[0]) {
+        customId = interaction.values[0];
+    }
+    const { guild, user, member } = interaction;
     const { client, config, emoji: emojiUtils, coc } = context;
     const { getEmoji } = emojiUtils;
 
@@ -615,6 +624,10 @@ async function handleTicketInteraction(interaction, context) {
             modal.addComponents(
                 new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('q1').setLabel('How can we help?').setStyle(TextInputStyle.Paragraph).setRequired(true))
             );
+        } else {
+            modal.addComponents(
+                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('q1').setLabel('Details / Request').setStyle(TextInputStyle.Paragraph).setRequired(true))
+            );
         }
         
         await interaction.showModal(modal);
@@ -691,6 +704,10 @@ async function handleTicketInteraction(interaction, context) {
         } else if (type === 'help-assistance' || type === 'cwl-assistance' || type === 'clan-assistance') {
             embed.addFields(
                 { name: 'Issue Description', value: q1 || 'N/A' }
+            );
+        } else {
+            embed.addFields(
+                { name: 'Details', value: q1 || 'N/A' }
             );
         }
 
@@ -1061,27 +1078,17 @@ async function handleTicketInteraction(interaction, context) {
                 return true;
             }
 
-            const overwrites = [
-                {
-                    id: guild.id,
-                    deny: [PermissionFlagsBits.ViewChannel],
-                },
-                {
-                    id: user.id,
-                    allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles],
-                }
-            ];
-
-            if (config.STAFF_ROLE_IDS && Array.isArray(config.STAFF_ROLE_IDS)) {
-                config.STAFF_ROLE_IDS.forEach(roleId => {
-                    if (roleId && roleId.trim()) {
-                        overwrites.push({
-                            id: roleId.trim(),
-                            allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles],
-                        });
+            const allianceCatCfg = ticketPanelStore.getCategory('alliance');
+            const { overwrites } = buildTicketPermissionOverwrites({
+                guild,
+                userId: user.id,
+                catCfg: allianceCatCfg,
+                fallbackFn: (addAllow) => {
+                    if (config.STAFF_ROLE_IDS && Array.isArray(config.STAFF_ROLE_IDS)) {
+                        config.STAFF_ROLE_IDS.forEach(addAllow);
                     }
-                });
-            }
+                }
+            });
 
             const channel = await guild.channels.create({
                 name: `${ticketType}-${user.username}`,
@@ -1141,11 +1148,24 @@ async function handleTicketInteraction(interaction, context) {
             const serverModRoleId = config.STAFF_ROLE_IDS && config.STAFF_ROLE_IDS[0] ? config.STAFF_ROLE_IDS[0].trim() : null;
             const ghostPing = serverModRoleId ? ` ||<@&${serverModRoleId}>||` : "";
 
-            await channel.send({
-                content: mentionContent + ghostPing,
-                embeds: [welcomeEmbed],
-                components: [appRow, actionRow1]
+            const finalAllianceEmbed = ticketPanelStore.buildCustomWelcomeEmbed('alliance', welcomeEmbed, {
+                user: user.toString(),
+                username: user.username,
+                userId: user.id,
+                ticketId: `${ticketType}-${user.username}`,
+                channel: channel.toString(),
+                category: ticketType,
+                clanName: clanTag
             });
+
+            await ticketPanelStore.dispatchTicketPingAndWelcome(
+                channel,
+                'alliance',
+                mentionContent + ghostPing,
+                finalAllianceEmbed,
+                [appRow, actionRow1],
+                user.id
+            );
 
             // Save ticket data for Alliance-Join
             const tdCategory = ticketDataStore.resolveCategory(channel.name);
@@ -1870,49 +1890,16 @@ async function handleTicketInteraction(interaction, context) {
         'help_clan_change':{ type: 'clan-assistance', embed: helpAssistance, label: 'Clan Change' },
     };
 
-    // ── Help Assistance sub-menu — ephemeral in-channel ──────────────────────
+    // ── Help Assistance sub-menu — ephemeral in-channel (RAM config, 0 DB calls) ──
     if (customId === 'help_assistance') {
-        // Use emoji.js IDs directly (sync, no async fetch needed)
-        const cwlEmoji   = emojiUtils.getEmojiObject('cocfight');
-        const helpEmoji  = emojiUtils.getEmojiObject('question');
-        const clanEmoji  = emojiUtils.getEmojiObject('coc');
-
-        const menuEmbed = new EmbedBuilder()
-            .setTitle(`${getEmoji('question')} Help & Assistance`)
-            .setDescription(
-                `> Please select the type of support you need below.\n\n` +
-                `${getEmoji('cocfight')} **CWL** — For CWL-related queries and issues\n` +
-                `${getEmoji('question')} **General Support** — For general questions or server help\n` +
-                `${getEmoji('coc')} **Clan Change** — To request a clan transfer or change`
-            )
-            .setColor(0x5865F2)
-            .setFooter({ text: 'Blood Alliance Support', iconURL: guild.iconURL() })
-            .setTimestamp();
-
-        const menuRow = new ActionRowBuilder().addComponents(
-            new ButtonBuilder()
-                .setCustomId('help_cwl')
-                .setLabel('CWL')
-                .setEmoji({ id: cwlEmoji?.id, animated: cwlEmoji?.animated ?? false })
-                .setStyle(ButtonStyle.Danger),
-            new ButtonBuilder()
-                .setCustomId('help_general')
-                .setLabel('General Support')
-                .setEmoji({ id: helpEmoji?.id, animated: helpEmoji?.animated ?? false })
-                .setStyle(ButtonStyle.Primary),
-            new ButtonBuilder()
-                .setCustomId('help_clan_change')
-                .setLabel('Clan Change')
-                .setEmoji({ id: clanEmoji?.id, animated: clanEmoji?.animated ?? false })
-                .setStyle(ButtonStyle.Secondary)
-        );
-
-        await interaction.reply({
-            embeds: [menuEmbed],
-            components: [menuRow],
-            flags: [MessageFlags.Ephemeral]
-        });
-        return true;
+        const helpSubPayload = ticketPanelStore.buildSubMenuPayload('help', guild);
+        if (helpSubPayload) {
+            await interaction.reply({
+                ...helpSubPayload,
+                flags: [MessageFlags.Ephemeral]
+            });
+            return true;
+        }
     }
 
     if (customId === 'alliance_apply') {
@@ -1949,6 +1936,15 @@ async function handleTicketInteraction(interaction, context) {
             return true;
         }
 
+        const clanSubPayload = ticketPanelStore.buildSubMenuPayload('clan', guild);
+        if (clanSubPayload) {
+            await interaction.reply({
+                ...clanSubPayload,
+                flags: [MessageFlags.Ephemeral]
+            });
+            return true;
+        }
+
         const fwaEmoji = await getAppEmoji('whitefwa');
         const warEmoji = await getAppEmoji('cocfight');
 
@@ -1973,22 +1969,51 @@ async function handleTicketInteraction(interaction, context) {
         return true;
     }
 
+    // Dynamic custom actions & sub-menus defined from Ticket Panel dashboard (0 DB calls)
+    if (!currentOption && customId.startsWith('ticket_custom:')) {
+        const customCatKey = ticketPanelStore.resolveCategoryKey(customId);
+        const customCat = ticketPanelStore.getCategory(customCatKey);
+        if (customCat && customCat.enabled !== false) {
+            if (customCat.actionMode === 'submenu') {
+                const subPayload = ticketPanelStore.buildSubMenuPayload(customCat.key, guild);
+                if (subPayload) {
+                    await interaction.reply({ ...subPayload, flags: [MessageFlags.Ephemeral] });
+                    return true;
+                }
+            }
+            const cleanType = customCat.key.replace(/[^a-z0-9_-]/gi, '-').slice(0, 24) || 'custom';
+            currentOption = {
+                type: cleanType,
+                embed: helpAssistance,
+                label: customCat.label || customCat.key
+            };
+        }
+    }
+
     // ── Handle Account Selection Dropdown for Clan Applications ───────────────
     if (customId === 'apply_fwa' || customId === 'apply_war') {
+        const panelCfg = ticketPanelStore.getConfig();
+        const isFromPublicPanel = interaction.message?.id && interaction.message.id === panelCfg.panel?.messageId;
+
+        const respondEphemeral = async (payload) => {
+            if (isFromPublicPanel) {
+                if (interaction.deferred || interaction.replied) {
+                    return interaction.editReply(payload).catch(() => {});
+                }
+                return interaction.reply({ ...payload, flags: [MessageFlags.Ephemeral] }).catch(() => {});
+            }
+            if (!interaction.deferred && !interaction.replied) {
+                return interaction.update(payload).catch(() => {});
+            }
+            return interaction.editReply(payload).catch(() => {});
+        };
+
         const userData = context.data.getUserData();
         const accounts = userData[user.id] || [];
 
         if (accounts.length === 0) {
             const noAccMsg = '❌ Please link your account first to join our clans!\nUse: `;link #YourPlayerTag` at <#1398351500895588352>';
-            try {
-                if (!interaction.deferred && !interaction.replied) {
-                    await interaction.update({ content: noAccMsg, components: [] });
-                } else {
-                    await interaction.editReply({ content: noAccMsg, components: [] });
-                }
-            } catch (e) {
-                await interaction.reply({ content: noAccMsg, flags: [MessageFlags.Ephemeral] }).catch(() => {});
-            }
+            await respondEphemeral({ content: noAccMsg, components: [] });
             return true;
         }
 
@@ -1997,32 +2022,17 @@ async function handleTicketInteraction(interaction, context) {
 
         // A2: Automatically select single account and create ticket immediately
         if (accounts.length === 1) {
-            try {
-                if (!interaction.deferred && !interaction.replied) {
-                    await interaction.update({
-                        content: `⏳ Creating your **${clanTypeLabel}** application ticket for **${accounts[0].name}** (\`${accounts[0].tag}\`)...`,
-                        components: []
-                    });
-                }
-            } catch (e) {
-                if (e.code !== 10062 && e.code !== 40060) console.error(e);
-            }
+            await respondEphemeral({
+                content: `⏳ Creating your **${clanTypeLabel}** application ticket for **${accounts[0].name}** (\`${accounts[0].tag}\`)...`,
+                components: []
+            });
             return await createTicketChannel(interaction, context, ticketOptions[appType], null, accounts[0], appType);
         }
 
         // A1: More than 1 account -> paginated dropdown
         const page = 0;
         const { components, content } = buildAccountSelectPayload(appType, accounts, page, clanTypeLabel);
-
-        try {
-            if (!interaction.deferred && !interaction.replied) {
-                await interaction.update({ content, components });
-            } else {
-                await interaction.editReply({ content, components });
-            }
-        } catch (e) {
-            if (e.code !== 10062 && e.code !== 40060) console.error(e);
-        }
+        await respondEphemeral({ content, components });
         return true;
     }
 

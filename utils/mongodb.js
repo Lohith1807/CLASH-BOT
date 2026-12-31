@@ -17,6 +17,8 @@ mongoose.connection.on('reconnected', () => {
         if (typeof dataManager.initUserDataFromMongo === 'function') dataManager.initUserDataFromMongo().catch(() => {});
         if (typeof dataManager.initClanDetailsFromMongo === 'function') dataManager.initClanDetailsFromMongo().catch(() => {});
         if (typeof dataManager.initThRolesFromMongo === 'function') dataManager.initThRolesFromMongo().catch(() => {});
+        const ticketPanelStore = require('./tickets/ticketPanelStore.js');
+        if (typeof ticketPanelStore.initFromMongo === 'function') ticketPanelStore.initFromMongo().catch(() => {});
     } catch (_) {}
 });
 mongoose.connection.on('disconnected', () => {
@@ -50,6 +52,12 @@ const thRolesSchema = new mongoose.Schema({
 }, { timestamps: true });
 const ThRoles = discordDb.model('ThRoles', thRolesSchema, 'throles');
 
+const ticketPanelConfigSchema = new mongoose.Schema({
+    key: { type: String, required: true, unique: true, index: true },
+    data: { type: mongoose.Schema.Types.Mixed, default: {} }
+}, { timestamps: true });
+const TicketPanelConfig = discordDb.model('TicketPanelConfig', ticketPanelConfigSchema, 'ticketpanelconfigs');
+
 async function connectToDatabase() {
     if (isConnected && mongoose.connection.readyState === 1) return;
     const connectOpts = {
@@ -82,6 +90,10 @@ async function connectToDatabase() {
             if (typeof dataManager.initThRolesFromMongo === 'function') {
                 await dataManager.initThRolesFromMongo();
             }
+            const ticketPanelStore = require('./tickets/ticketPanelStore.js');
+            if (typeof ticketPanelStore.initFromMongo === 'function') {
+                await ticketPanelStore.initFromMongo();
+            }
         } catch (initErr) {
             console.error("❌ Failed to initialize data from MongoDB:", initErr.message);
         }
@@ -95,5 +107,6 @@ module.exports = {
     Clan,
     UserData,
     ClanDetails,
-    ThRoles
+    ThRoles,
+    TicketPanelConfig
 };

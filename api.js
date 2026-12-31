@@ -466,6 +466,155 @@ function initApi(client) {
         }
     });
 
+    // ── Ticket Panel Dashboard API & Webhook ─────────────────────────────────
+    const ticketPanelStore = require("./utils/tickets/ticketPanelStore.js");
+    const emojiUtils = require("./utils/emoji.js");
+
+    async function requireTicketAdminAuth(req, res, next) {
+        const expectedSecret = process.env.TICKET_DASHBOARD_SECRET || process.env.DASHBOARD_SECRET;
+        if (expectedSecret) {
+            const provided = req.headers["x-webhook-secret"] || (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+            if (provided !== expectedSecret) {
+                return res.status(401).json({ error: "Unauthorized: invalid dashboard secret" });
+            }
+        }
+
+        const adminUserId = req.headers["x-admin-user-id"] || req.body?.adminUserId;
+        if (adminUserId && client) {
+            const guildId = process.env.GUILD_ID || "1153720899715993681";
+            const guild = client.guilds.cache.get(guildId) || await client.guilds.fetch(guildId).catch(() => null);
+            const member = guild ? await guild.members.fetch(String(adminUserId)).catch(() => null) : null;
+            const adminRoleIds = (process.env.ADMIN_ROLE_IDS || "").split(",").map(s => s.trim()).filter(Boolean);
+            const isGuildAdmin = member && (
+                member.permissions.has("Administrator") ||
+                adminRoleIds.some(id => member.roles.cache.has(id))
+            );
+            if (!isGuildAdmin) {
+                return res.status(403).json({ error: "Forbidden: administrator permission required" });
+            }
+        }
+        next();
+    }
+
+    // GET /api/ticket-panel - Full config + defaults + placeholders
+    apiApp.get("/api/ticket-panel", requireTicketAdminAuth, (req, res) => {
+        res.json({
+            status: "success",
+            config: ticketPanelStore.getConfig(),
+            defaults: ticketPanelStore.getDefaultConfig(),
+            placeholders: ["{user}", "{username}", "{userId}", "{ticketId}", "{channel}", "{category}", "{clanName}"]
+        });
+    });
+
+    // GET /api/ticket-panel/guild-meta - Live roles, members, and emojis for website pickers
+    apiApp.get("/api/ticket-panel/guild-meta", requireTicketAdminAuth, async (req, res) => {
+        try {
+            if (!client) return res.status(503).json({ error: "Discord client not ready" });
+            const guildId = process.env.GUILD_ID || "1153720899715993681";
+            const guild = client.guilds.cache.get(guildId) || await client.guilds.fetch(guildId).catch(() => null);
+            if (!guild) return res.status(404).json({ error: "Guild not found" });
+
+            const roles = await guild.roles.fetch();
+            const roleList = roles
+                .filter(r => r.id !== guild.id)
+                .map(r => ({ id: r.id, name: r.name, color: r.hexColor, position: r.position }))
+                .sort((a, b) => b.position - a.position);
+
+            const members = await guild.members.fetch().catch(() => guild.members.cache);
+            const memberList = Array.from(members.values())
+                .filter(m => !m.user.bot)
+                .map(m => ({ id: m.id, username: m.user.username, displayName: m.displayName }))
+                .slice(0, 500);
+
+            res.json({
+                guildId: guild.id,
+                guildName: guild.name,
+                roles: roleList,
+                members: memberList,
+                emojis: emojiUtils.emojis || {}
+            });
+        } catch (err) {
+            res.status(500).json({ error: err.message });
+        }
+    });
+
+    // POST /api/ticket-panel/sync - Receive saved config from website backend and update RAM immediately (0 DB calls)
+    apiApp.post("/api/ticket-panel/sync", requireTicketAdminAuth, async (req, res) => {
+        try {
+            const payload = req.body?.config || req.body;
+            if (!payload || typeof payload !== "object" || !payload.categories) {
+                return res.status(400).json({ error: "Invalid ticket panel config payload (expected categories object)" });
+            }
+            for (const [key, catCfg] of Object.entries(payload.categories)) {
+                const check = ticketPanelStore.validateCategoryPayload(key, catCfg);
+                if (!check.valid) return res.status(400).json({ error: `${key}: ${check.error}` });
+            }
+
+            const updated = ticketPanelStore.setCacheFromWebhook(payload);
+            const panelSync = req.body?.publish
+                ? await ticketPanelStore.refreshDiscordPanel(client, emojiUtils)
+                : { updated: false, skipped: true };
+            res.json({ status: "success", synced: true, config: updated, panelSync });
+        } catch (err) {
+            res.status(400).json({ error: err.message });
+        }
+    });
+
+    // POST /api/ticket-panel/webhook - Receive ticket panel config from website, update RAM + MongoDB + live Discord panel
+    apiApp.post("/api/ticket-panel/webhook", requireTicketAdminAuth, async (req, res) => {
+        try {
+            const payload = req.body?.config || req.body;
+            if (!payload || typeof payload !== "object" || !payload.categories) {
+                return res.status(400).json({ error: "Invalid ticket panel config payload (expected categories object)" });
+            }
+            for (const [key, catCfg] of Object.entries(payload.categories)) {
+                const check = ticketPanelStore.validateCategoryPayload(key, catCfg);
+                if (!check.valid) return res.status(400).json({ error: `${key}: ${check.error}` });
+            }
+
+            const saved = await ticketPanelStore.saveConfig(payload);
+            const panelSync = await ticketPanelStore.refreshDiscordPanel(client, emojiUtils);
+            res.json({ status: "success", config: saved, panelSync });
+        } catch (err) {
+            res.status(400).json({ error: err.message });
+        }
+    });
+
+    // PUT /api/ticket-panel/category/:key - Update single category + refresh live Discord panel
+    apiApp.put("/api/ticket-panel/category/:key", requireTicketAdminAuth, async (req, res) => {
+        try {
+            const saved = await ticketPanelStore.saveCategory(req.params.key, req.body);
+            const panelSync = await ticketPanelStore.refreshDiscordPanel(client, emojiUtils);
+            res.json({ status: "success", config: saved, panelSync });
+        } catch (err) {
+            res.status(400).json({ error: err.message });
+        }
+    });
+
+    // POST /api/ticket-panel/category/:key/reset - Reset category to defaults + refresh live Discord panel
+    apiApp.post("/api/ticket-panel/category/:key/reset", requireTicketAdminAuth, async (req, res) => {
+        try {
+            const saved = await ticketPanelStore.resetCategory(req.params.key);
+            const panelSync = await ticketPanelStore.refreshDiscordPanel(client, emojiUtils);
+            res.json({ status: "success", config: saved, panelSync });
+        } catch (err) {
+            res.status(400).json({ error: err.message });
+        }
+    });
+
+    // POST /api/ticket-panel/publish - Update RAM if config provided and refresh live Discord ticket panel message
+    apiApp.post("/api/ticket-panel/publish", requireTicketAdminAuth, async (req, res) => {
+        try {
+            if (req.body?.config && typeof req.body.config === "object" && req.body.config.categories) {
+                ticketPanelStore.setCacheFromWebhook(req.body.config);
+            }
+            const panelSync = await ticketPanelStore.refreshDiscordPanel(client, emojiUtils);
+            res.json({ status: "success", panelSync });
+        } catch (err) {
+            res.status(500).json({ error: err.message });
+        }
+    });
+
     apiApp.listen(PUBLIC_PORT, () => {
         const baseURL = `http://clashbotdata.duckdns.org:${PUBLIC_PORT}`;
         console.log(`🚀 API Server running on port ${PUBLIC_PORT}`);
