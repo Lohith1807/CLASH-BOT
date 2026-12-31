@@ -168,8 +168,9 @@ function getDefaultConfig() {
     return {
         panel: {
             name: 'Main Ticket Panel',
-            channelId: null,
-            messageId: null,
+            categoryId: '1154108820570771616',
+            channelId: '1154111265258614795',
+            messageId: '1551609140919402668',
             title: `${getEmoji('blood')} Apply to be a part of Blood Alliance! ${getEmoji('sheild')}`,
             description:
                 `### ${getEmoji('wow')} Thank you for showing interest in The Blood Alliance!\n` +
@@ -489,6 +490,9 @@ function resolveCategoryKey(customId) {
 function setCacheFromWebhook(nextConfig) {
     const incoming = nextConfig && typeof nextConfig === 'object' ? nextConfig : {};
     const merged = mergeWithDefaults(incoming);
+    if (!merged.panel.categoryId && panelConfigCache?.panel?.categoryId) {
+        merged.panel.categoryId = panelConfigCache.panel.categoryId;
+    }
     if (!merged.panel.channelId && panelConfigCache?.panel?.channelId) {
         merged.panel.channelId = panelConfigCache.panel.channelId;
     }
@@ -832,7 +836,7 @@ function buildSubMenuPayload(parentKey, guild = null) {
 async function refreshDiscordPanel(client, emojiUtils) {
     if (!client) return { updated: false, reason: 'Discord client not ready' };
     const cfg = getConfig();
-    const { channelId, messageId } = cfg.panel || {};
+    const { channelId, messageId, imageUrl } = cfg.panel || {};
     if (!channelId || !messageId) {
         return { updated: false, reason: 'No ticket panel message recorded yet (run /setup-tickets first)' };
     }
@@ -847,8 +851,40 @@ async function refreshDiscordPanel(client, emojiUtils) {
         return { updated: false, reason: 'Ticket panel message not found' };
     }
 
-    const payload = buildPanelMessagePayload(emojiUtils, false);
-    await msg.edit({ embeds: payload.embeds, components: payload.components });
+    const hasCustomImage = Boolean(String(imageUrl || '').trim());
+    const singleTicketsAttachment =
+        msg.attachments?.size === 1 &&
+        msg.attachments?.some(a => a.name === 'tickets.png');
+
+    if (hasCustomImage) {
+        // Render only inside embed.image and strip any standalone attachments/content outside the embed
+        const payload = buildPanelMessagePayload(emojiUtils, false);
+        await msg.edit({
+            content: '',
+            embeds: payload.embeds,
+            components: payload.components,
+            attachments: [],
+            files: []
+        });
+    } else if (singleTicketsAttachment) {
+        const payload = buildPanelMessagePayload(emojiUtils, false);
+        payload.embeds[0]?.setImage('attachment://tickets.png');
+        await msg.edit({
+            content: '',
+            embeds: payload.embeds,
+            components: payload.components
+        });
+    } else {
+        const payload = buildPanelMessagePayload(emojiUtils, true);
+        await msg.edit({
+            content: '',
+            embeds: payload.embeds,
+            components: payload.components,
+            attachments: [],
+            files: payload.files
+        });
+    }
+
     return { updated: true, channelId, messageId };
 }
 

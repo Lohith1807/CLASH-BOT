@@ -305,6 +305,8 @@ async function createTicketChannel(interaction, context, currentOption, recruitm
         }
 
         const categoryKey = ticketPanelStore.resolveCategoryKey(originId) || (ticketType === 'War-Entry' ? 'war' : 'fwa');
+        const panelCfg = ticketPanelStore.getConfig()?.panel || {};
+        const effectiveCategoryId = panelCfg.categoryId || CATEGORY_ID;
         const catCfg = ticketPanelStore.getCategory(categoryKey);
 
         const { overwrites, addAllow: addChannelAllowOverwrite } = buildTicketPermissionOverwrites({
@@ -357,7 +359,7 @@ async function createTicketChannel(interaction, context, currentOption, recruitm
             name: channelName,
             type: ChannelType.GuildText,
             topic: user.id,
-            parent: CATEGORY_ID,
+            parent: effectiveCategoryId,
             permissionOverwrites: overwrites,
         });
 
@@ -1090,11 +1092,13 @@ async function handleTicketInteraction(interaction, context) {
                 }
             });
 
+            const alliancePanelCfg = ticketPanelStore.getConfig()?.panel || {};
+            const allianceCategoryId = alliancePanelCfg.categoryId || CATEGORY_ID;
             const channel = await guild.channels.create({
                 name: `${ticketType}-${user.username}`,
                 type: ChannelType.GuildText,
                 topic: user.id,
-                parent: CATEGORY_ID,
+                parent: allianceCategoryId,
                 permissionOverwrites: overwrites,
             });
 
